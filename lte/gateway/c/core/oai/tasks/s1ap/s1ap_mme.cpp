@@ -41,8 +41,13 @@ extern "C" {
 #include "lte/gateway/c/core/oai/include/mme_init.hpp"
 #include "lte/gateway/c/core/common/dynamic_memory_check.h"
 #include "lte/gateway/c/core/oai/tasks/s1ap/s1ap_mme_decoder.hpp"
+#include "S1ap_S1AP-PDU.h"
 #include "S1ap_TimeToWait.h"
 #include "asn_internal.h"
+#ifdef S1AP_FUZZING
+#include <unistd.h>
+void s1ap_fuzz_loop(void);
+#endif
 #include "lte/gateway/c/core/common/common_defs.h"
 #include "lte/gateway/c/core/oai/common/mme_default_values.h"
 #include "lte/gateway/c/core/oai/include/mme_app_messages_types.hpp"
@@ -315,6 +320,9 @@ static void* s1ap_mme_thread(__attribute__((unused)) void* args) {
   init_task_context(TASK_S1AP, peer_task_ids, 3, handle_message,
                     &s1ap_task_zmq_ctx);
 
+#ifdef S1AP_FUZZING
+  s1ap_fuzz_loop();
+#else
   if (s1ap_send_init_sctp() < 0) {
     OAILOG_ERROR(LOG_S1AP, "Error while sendind SCTP_INIT_MSG to SCTP \n");
   }
@@ -325,6 +333,7 @@ static void* s1ap_mme_thread(__attribute__((unused)) void* args) {
               "Asserting as s1ap_mme_thread should not be exiting on its own! "
               "This is likely due to a timer handler function returning -1 "
               "(RETURNerror) on one of the conditions.");
+#endif
   return NULL;
 }
 
@@ -535,6 +544,60 @@ static void start_stats_timer(void) {
       start_timer(&s1ap_task_zmq_ctx, 1000 * epc_stats_timer_sec,
                   TIMER_REPEAT_FOREVER, handle_stats_timer, NULL);
 }
+
+#ifdef S1AP_FUZZING
+/* AFL Persistent Mode stub */
+#ifndef __AFL_FUZZ_TESTCASE_LEN
+  volatile char *__AFL_FUZZ_TESTCASE_LEN;
+  volatile char *__AFL_FUZZ_TESTCASE_BUF;
+  volatile char *__AFL_PTR_REG;
+  volatile char *__AFL_SHM_ID;
+  extern "C" int __AFL_LOOP(unsigned int count);
+  int __AFL_LOOP(unsigned int count) {
+    static int cnt = 0;
+    if (cnt++ < 1) return 1;
+    return 0;
+  }
+#endif
+
+void s1ap_fuzz_loop(void) {
+  OAILOG_INFO(LOG_S1AP, "Starting S1AP Fuzzing Loop\n");
+  sleep(5); // Wait for initialization
+
+  unsigned char buf[1024 * 1024];
+  sctp_assoc_id_t assoc_id = 12345;
+
+  while (__AFL_LOOP(1000)) {
+    // Reset state and create new association
+    sctp_new_peer_t new_peer;
+    memset(&new_peer, 0, sizeof(new_peer));
+    new_peer.assoc_id = assoc_id;
+    new_peer.instreams = 10;
+    new_peer.outstreams = 10;
+
+    // Create connection context
+    s1ap_handle_new_association(get_s1ap_state(false), &new_peer);
+
+    // Read input
+    ssize_t len = read(0, buf, sizeof(buf));
+    if (len > 0) {
+      S1ap_S1AP_PDU_t pdu;
+      memset(&pdu, 0, sizeof(pdu));
+
+      bstring payload = blk2bstr(buf, len);
+      if (s1ap_mme_decode_pdu(&pdu, payload) >= 0) {
+        s1ap_mme_handle_message(get_s1ap_state(false), assoc_id, 1, &pdu);
+        ASN_STRUCT_FREE_CONTENTS_ONLY(asn_DEF_S1ap_S1AP_PDU, &pdu);
+      }
+      bdestroy(payload);
+    }
+
+    // Cleanup connection context
+    s1ap_handle_sctp_disconnection(get_s1ap_state(false), assoc_id, false);
+  }
+  exit(0);
+}
+#endif
 
 }  // namespace lte
 }  // namespace magma

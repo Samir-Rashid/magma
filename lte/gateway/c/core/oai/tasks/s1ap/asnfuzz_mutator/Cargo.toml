@@ -1,0 +1,16 @@
+
+[package]
+name = "asnfuzz_s1ap_aper"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+name = "s1ap_mutator"
+crate-type = ["cdylib"]
+
+[dependencies]
+asnfuzzgen-codecs = { version = "0.1", path = "../../../../../../../../asnfuzzgen/codecs" }
+asnfuzzgen-codecs-derive = { version = "0.1", path = "../../../../../../../../asnfuzzgen/codecs_derive" }
+bitvec = { version = "1.0" }
+entropic = { version = "0.1", features = ["derive", "bitvec"] }
+log = { version = "0.4" }
